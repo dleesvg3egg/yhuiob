@@ -26,6 +26,9 @@ class S(StatesGroup):
     promo_create_uses = State()
     support = State()
 
+# Память для связи сообщений: {ID_сообщения_у_тебя: ID_пользователя}
+support_messages = {}
+
 # --- МЕНЮ ---
 
 @r.message(CommandStart())
@@ -67,17 +70,19 @@ async def support_cancel(c: CallbackQuery, state: FSMContext):
 async def support_send(m: Message, state: FSMContext):
     username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
     
-    # Отправляем тебе копию сообщения пользователя. 
-    # Благодаря forward_from, бот всегда будет знать его ID.
+    admin_text = (
+        f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
+        f"👤 От: {m.from_user.full_name} ({username})\n"
+        f"💬 Текст:\n<blockquote>{m.text}</blockquote>\n\n"
+        f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
+    )
+    
     try:
-        await bot.send_message(
-            ADMIN_ID,
-            f"🆘 <b>Новое сообщение в поддержку!</b>\n"
-            f"👤 От: {m.from_user.full_name} ({username})\n\n"
-            f"💬 Текст ниже 👇"
-        )
-        # Пересылаем оригинальное сообщение, чтобы сохранился ID
-        await m.forward(ADMIN_ID)
+        # Отправляем сообщение админу
+        sent_msg = await bot.send_message(ADMIN_ID, admin_text)
+        
+        # Сохраняем ID этого сообщения и ID пользователя в память
+        support_messages[sent_msg.message_id] = m.from_user.id
         
         await m.answer("✅ Сообщение отправлено! Админ скоро ответит.", 
                        reply_markup=main(is_admin=(m.from_user.id == ADMIN_ID)))
@@ -90,28 +95,29 @@ async def support_send(m: Message, state: FSMContext):
 # --- ПОДДЕРЖКА (ОТВЕТ АДМИНА) ---
 
 @r.message(F.from_user.id == ADMIN_ID, F.reply_to_message)
-async def admin_reply_handler(m: Message):
+async def admin_reply_handler(m: Message, state: FSMContext):
+    # Если админ просто пишет боту текст без Reply, игнорируем
     if not m.text:
         return
 
-    # Берем сообщение, на которое ответил админ
-    replied_msg = m.reply_to_message
+    # Берем ID сообщения, на которое ответил админ
+    replied_msg_id = m.reply_to_message.message_id
     
-    # Проверяем, есть ли у него информация о пересылке (forward_from)
-    # Если админ ответил на пересланное сообщение, мы берем ID оттуда
-    if replied_msg.forward_from:
-        user_id = replied_msg.forward_from.id
+    # Ищем в памяти, какому пользователю принадлежит это сообщение
+    if replied_msg_id in support_messages:
+        user_id = support_messages[replied_msg_id]
         try:
             await bot.send_message(
                 user_id, 
                 f"✉️ <b>Ответ от поддержки:</b>\n\n{m.text}"
             )
-            await m.reply("✅ Ответ успешно отправлен!")
+            await m.reply("✅ Ответ успешно отправлен пользователю!")
         except Exception as e:
             logging.error(f"Ошибка отправки ответа: {e}")
             await m.reply(f"⚠️ Ошибка при отправке: {e}")
     else:
-        await m.reply("⚠️ Нажми «Ответить» на пересланное сообщение пользователя (не на текст заголовка).")
+        # Если админ случайно ответил на старое сообщение, которое бот уже забыл
+        await m.reply("⚠️ Не могу найти пользователя. Попробуй написать ему напрямую или попроси написать в поддержку заново.")
 
 # --- ПОКУПКА ---
 
