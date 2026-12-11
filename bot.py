@@ -70,15 +70,15 @@ async def support_cancel(c: CallbackQuery, state: FSMContext):
 async def support_send(m: Message, state: FSMContext):
     username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
     
+    # Отправляем ОДНО сообщение с текстом. Больше никаких пересылок!
     admin_text = (
         f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
         f"👤 От: {m.from_user.full_name} ({username})\n"
         f"💬 Текст:\n<blockquote>{m.text}</blockquote>\n\n"
-        f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
+        f"<i>↓ Чтобы ответить, нажми на ЭТО сообщение и выбери «Ответить» (Reply) ↓</i>"
     )
     
     try:
-        # Отправляем сообщение админу
         sent_msg = await bot.send_message(ADMIN_ID, admin_text)
         
         # Сохраняем ID этого сообщения и ID пользователя в память
@@ -95,12 +95,11 @@ async def support_send(m: Message, state: FSMContext):
 # --- ПОДДЕРЖКА (ОТВЕТ АДМИНА) ---
 
 @r.message(F.from_user.id == ADMIN_ID, F.reply_to_message)
-async def admin_reply_handler(m: Message, state: FSMContext):
-    # Если админ просто пишет боту текст без Reply, игнорируем
+async def admin_reply_handler(m: Message):
     if not m.text:
         return
 
-    # Берем ID сообщения, на которое ответил админ
+    # Берем ID сообщения, на которое ответил админ (на тот самый блок с текстом)
     replied_msg_id = m.reply_to_message.message_id
     
     # Ищем в памяти, какому пользователю принадлежит это сообщение
@@ -116,8 +115,8 @@ async def admin_reply_handler(m: Message, state: FSMContext):
             logging.error(f"Ошибка отправки ответа: {e}")
             await m.reply(f"⚠️ Ошибка при отправке: {e}")
     else:
-        # Если админ случайно ответил на старое сообщение, которое бот уже забыл
-        await m.reply("⚠️ Не могу найти пользователя. Попробуй написать ему напрямую или попроси написать в поддержку заново.")
+        # Если админ ответил не на то сообщение
+        await m.reply("⚠️ Ответь именно на сообщение с текстом пользователя (на блок с цитатой), а не на другое.")
 
 # --- ПОКУПКА ---
 
