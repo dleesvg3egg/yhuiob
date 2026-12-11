@@ -1,5 +1,3 @@
-from aiohttp import web
-import asyncio
 import asyncio, logging, random, string
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -9,9 +7,10 @@ from aiogram.types import Message, CallbackQuery, LabeledPrice, PreCheckoutQuery
 from aiogram.fsm.context import FSMContext
 from aiogram.fsm.state import State, StatesGroup
 from aiogram.fsm.storage.memory import MemoryStorage
+from aiohttp import web
 
 from config import BOT_TOKEN, REVIEWS_CHANNEL_ID, STARS_PRICE, GRAM_AMOUNT, ADMIN_ID
-from kb import main, stars
+from kb import main, stars, cancel
 import db
 from ton import send_gram
 
@@ -25,6 +24,7 @@ class S(StatesGroup):
     promo_input = State()
     promo_create_amount = State()
     promo_create_uses = State()
+    support = State() # <--- НОВЫЙ СТЕЙТ
 
 # --- МЕНЮ ---
 
@@ -45,7 +45,48 @@ async def how(c: CallbackQuery):
         "3. Кошелёк активирован", reply_markup=main(is_admin=is_adm))
     await c.answer()
 
-# --- ПОКУПКА ЗА ЗВЕЗДЫ ---
+# --- ПОДДЕРЖКА (НОВЫЙ БЛОК) ---
+
+@r.callback_query(F.data == "support")
+async def support_start(c: CallbackQuery, state: FSMContext):
+    await c.message.edit_text(
+        "✍️ Напиши свой вопрос одним сообщением. Мы ответим тебе прямо здесь.",
+        reply_markup=cancel()
+    )
+    await state.set_state(S.support)
+    await c.answer()
+
+@r.callback_query(F.data == "cancel_support")
+async def support_cancel(c: CallbackQuery, state: FSMContext):
+    await state.clear()
+    is_adm = (c.from_user.id == ADMIN_ID)
+    await c.message.edit_text("Отменено. Чем ещё могу помочь?", reply_markup=main(is_admin=is_adm))
+    await c.answer()
+
+@r.message(S.support, F.text)
+async def support_send(m: Message, state: FSMContext):
+    # Формируем красивое сообщение для тебя
+    username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
+    admin_text = (
+        f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
+        f"👤 От: {m.from_user.full_name} ({username})\n"
+        f"🆔 ID: <code>{m.from_user.id}</code>\n\n"
+        f"💬 Текст:\n{m.text}"
+    )
+    
+    try:
+        # Отправляем тебе
+        await bot.send_message(ADMIN_ID, admin_text)
+        # Отвечаем пользователю
+        await m.answer("✅ Сообщение отправлено! Админ скоро ответит.", 
+                       reply_markup=main(is_admin=(m.from_user.id == ADMIN_ID)))
+    except Exception as e:
+        logging.error(f"Ошибка отправки поддержки: {e}")
+        await m.answer("⚠️ Не удалось отправить. Попробуй позже.")
+    
+    await state.clear()
+
+# --- ПОКУПКА ---
 
 @r.callback_query(F.data == "buy")
 async def buy(c: CallbackQuery):
@@ -66,7 +107,6 @@ async def paid(m: Message):
     
     if success:
         db.activate(m.from_user.id)
-        is_adm = (m.from_user.id == ADMIN_ID)
         await m.answer(
             "🚀 <b>0.1 GRAM успешно отправлено!</b>\n"
             "Проверь @CryptoBot. Карточка активирована.\n\nОставь отзыв:",
@@ -174,8 +214,7 @@ async def rev_text(m: Message, state: FSMContext):
         await m.answer("⚠️ Не удалось отправить отзыв.", reply_markup=main(is_adm))
     await state.clear()
 
-async def main_():
-    db.init(); await dp.start_polling(bot)
+# --- ВЕБ-СЕРВЕР ДЛЯ RENDER ---
 
 async def web_server():
     app = web.Application()
@@ -185,8 +224,10 @@ async def web_server():
     site = web.TCPSite(runner, '0.0.0.0', 8080)
     await site.start()
 
-async def run_all():
-    await asyncio.gather(main_(), web_server())
+async def main_():
+    db.init()
+    asyncio.create_task(web_server())
+    await dp.start_polling(bot)
 
 if __name__ == "__main__":
-    asyncio.run(run_all())
+    asyncio.run(main_())
