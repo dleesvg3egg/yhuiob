@@ -66,13 +66,13 @@ async def support_cancel(c: CallbackQuery, state: FSMContext):
 @r.message(S.support, F.text)
 async def support_send(m: Message, state: FSMContext):
     username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
-    # Скрываемый HTML-тег с ID пользователя, чтобы бот мог потом его вытащить
+    # Убрал HTML-теги вокруг ID, чтобы он не терялся при ответе
     admin_text = (
         f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
         f"👤 От: {m.from_user.full_name} ({username})\n"
-        f"🆔 ID: <code>{m.from_user.id}</code>\n\n"
+        f"🆔 ID: {m.from_user.id}\n\n"
         f"💬 Текст:\n{m.text}\n\n"
-        f"<i>↓ Чтобы ответить, нажми на это сообщение правой кнопкой (или свайпом) и выбери «Ответить» (Reply) ↓</i>"
+        f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
     )
     
     try:
@@ -89,174 +89,31 @@ async def support_send(m: Message, state: FSMContext):
 
 @r.message(F.from_user.id == ADMIN_ID, F.reply_to_message)
 async def admin_reply_handler(m: Message):
-    # Проверяем, что это ответ на сообщение, которое прислал наш бот
-    if not m.reply_to_message or not m.reply_to_message.text:
+    # Если ответ не текстовый — молчим
+    if not m.text:
         return
 
-    reply_text = m.reply_to_message.text
+    reply_text = m.reply_to_message.text or ""
     
-    # Ищем строку с ID пользователя в тексте сообщения
-    if "🆔 ID: <code>" in reply_text:
+    # Ищем строку "ID: 12345678" в тексте сообщения
+    if "🆔 ID: " in reply_text:
         try:
-            # Вытаскиваем ID из скрытого тега <code>
-            start_idx = reply_text.find("🆔 ID: <code>") + len("🆔 ID: <code>")
-            end_idx = reply_text.find("</code>", start_idx)
-            user_id = int(reply_text[start_idx:end_idx])
+            # Вытаскиваем только цифры после "ID: "
+            start_idx = reply_text.find("🆔 ID: ") + len("🆔 ID: ")
+            end_idx = reply_text.find("\n", start_idx)
+            if end_idx == -1:
+                end_idx = len(reply_text)
+            
+            user_id_str = reply_text[start_idx:end_idx].strip()
+            user_id = int(user_id_str)
             
             # Пересылаем ответ пользователю
             await bot.send_message(
                 user_id, 
                 f"✉️ <b>Ответ от поддержки:</b>\n\n{m.text}"
             )
-            await m.answer("✅ Ответ успешно отправлен пользователю!")
+            # Подтверждаем тебе
+            await m.reply("✅ Ответ успешно отправлен пользователю!")
         except Exception as e:
             logging.error(f"Ошибка отправки ответа: {e}")
-            await m.answer(f"⚠️ Ошибка: {e}")
-    else:
-        await m.answer("⚠️ Это не сообщение от поддержки или ID не найден.")
-
-# --- ПОКУПКА ---
-
-@r.callback_query(F.data == "buy")
-async def buy(c: CallbackQuery):
-    await c.message.answer_invoice(
-        title="Активация", description="0.1 GRAM + активация карточки",
-        payload=f"act:{c.from_user.id}", provider_token="",
-        currency="XTR", prices=[LabeledPrice(label="Активация", amount=STARS_PRICE)]
-    )
-    await c.answer()
-
-@r.pre_checkout_query()
-async def pco(q: PreCheckoutQuery): await q.answer(ok=True)
-
-@r.message(F.successful_payment)
-async def paid(m: Message):
-    await m.answer("✅ Платёж получен. Отправляю 0.1 GRAM...")
-    success = await send_gram(m.from_user.id, GRAM_AMOUNT)
-    
-    if success:
-        db.activate(m.from_user.id)
-        await m.answer(
-            "🚀 <b>0.1 GRAM успешно отправлено!</b>\n"
-            "Проверь @CryptoBot. Карточка активирована.\n\nОставь отзыв:",
-            reply_markup=stars()
-        )
-    else:
-        await m.answer("⚠️ Ошибка при отправке.")
-
-# --- ПРОМОКОДЫ (ЮЗЕР) ---
-
-@r.callback_query(F.data == "promo")
-async def promo_ask(c: CallbackQuery, state: FSMContext):
-    await c.message.edit_text("Отправь мне промокод одним сообщением:")
-    await state.set_state(S.promo_input)
-    await c.answer()
-
-@r.message(S.promo_input, F.text)
-async def promo_activate(m: Message, state: FSMContext):
-    code = m.text.strip().upper()
-    amount = db.use_promo(code)
-    is_adm = (m.from_user.id == ADMIN_ID)
-    
-    if amount is None:
-        await m.answer("❌ Неверный промокод или он уже закончился.", reply_markup=main(is_adm))
-        await state.clear()
-        return
-    
-    await m.answer(f"✅ Промокод принят! Отправляю <b>{amount} GRAM</b>...")
-    success = await send_gram(m.from_user.id, amount)
-    
-    if success:
-        await m.answer(f"🚀 <b>{amount} GRAM успешно отправлено!</b>", reply_markup=main(is_adm))
-    else:
-        await m.answer("⚠️ Ошибка при отправке.", reply_markup=main(is_adm))
-    await state.clear()
-
-# --- ПРОМОКОДЫ (АДМИНКА) ---
-
-@r.callback_query(F.data == "admin_promo")
-async def admin_promo_cb(c: CallbackQuery, state: FSMContext):
-    if c.from_user.id != ADMIN_ID:
-        await c.answer("Нет прав", show_alert=True)
-        return
-    
-    await c.message.edit_text("Введи сумму GRAM для промокода (например: 0.5):")
-    await state.set_state(S.promo_create_amount)
-    await c.answer()
-
-@r.message(S.promo_create_amount, F.text)
-async def create_promo_amount(m: Message, state: FSMContext):
-    if m.from_user.id != ADMIN_ID: return
-
-    try:
-        amount = float(m.text.replace(",", "."))
-        await state.update_data(amount=amount)
-        await m.answer("Сколько раз можно активировать этот код? (например: 10):")
-        await state.set_state(S.promo_create_uses)
-    except ValueError:
-        await m.answer("Введи число (например: 0.1).")
-
-@r.message(S.promo_create_uses, F.text)
-async def create_promo_uses(m: Message, state: FSMContext):
-    if m.from_user.id != ADMIN_ID: return
-
-    try:
-        uses = int(m.text)
-        data = await state.get_data()
-        amount = data.get("amount")
-        
-        code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
-        
-        if db.create_promo(code, amount, uses):
-            await m.answer(
-                f"✅ Промокод создан!\n\n"
-                f"Код: <code>{code}</code>\n"
-                f"Сумма: {amount} GRAM\n"
-                f"Активаций: {uses}\n\n"
-                f"Копируй и раздавай!",
-                reply_markup=main(is_admin=True)
-            )
-        else:
-            await m.answer("⚠️ Не удалось создать (код уже существует).", reply_markup=main(is_admin=True))
-        await state.clear()
-    except ValueError:
-        await m.answer("Введи целое число (например: 5).")
-
-# --- ОТЗЫВЫ ---
-
-@r.callback_query(F.data.startswith("rev:"))
-async def rev(c: CallbackQuery, state: FSMContext):
-    n = int(c.data.split(":")[1]); await state.update_data(n=n)
-    await c.message.edit_text(f"Ты поставил {n} ⭐. Напиши текст отзыва:")
-    await state.set_state(S.rev); await c.answer()
-
-@r.message(S.rev, F.text)
-async def rev_text(m: Message, state: FSMContext):
-    d = await state.get_data(); n = d.get("n", 5)
-    un = f"@{m.from_user.username}" if m.from_user.username else "—"
-    is_adm = (m.from_user.id == ADMIN_ID)
-    try:
-        await bot.send_message(REVIEWS_CHANNEL_ID,
-            f"⭐ <b>{n}/5</b>\n<b>{m.from_user.full_name}</b> ({un})\n\n{m.text}")
-        await m.answer("✅ Отзыв отправлен в канал. Спасибо!", reply_markup=main(is_adm))
-    except Exception:
-        await m.answer("⚠️ Не удалось отправить отзыв.", reply_markup=main(is_adm))
-    await state.clear()
-
-# --- ВЕБ-СЕРВЕР ДЛЯ RENDER ---
-
-async def web_server():
-    app = web.Application()
-    app.router.add_get('/', lambda r: web.Response(text="Bot is running"))
-    runner = web.AppRunner(app)
-    await runner.setup()
-    site = web.TCPSite(runner, '0.0.0.0', 8080)
-    await site.start()
-
-async def main_():
-    db.init()
-    asyncio.create_task(web_server())
-    await dp.start_polling(bot)
-
-if __name__ == "__main__":
-    asyncio.run(main_())
+            await m.reply(f"⚠️ Ошибка при отправке: {e}")
