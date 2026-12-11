@@ -1,3 +1,5 @@
+from aiohttp import web
+import asyncio
 import asyncio, logging, random, string
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
@@ -175,4 +177,16 @@ async def rev_text(m: Message, state: FSMContext):
 async def main_():
     db.init(); await dp.start_polling(bot)
 
-if __name__ == "__main__": asyncio.run(main_())
+async def web_server():
+    app = web.Application()
+    app.router.add_get('/', lambda r: web.Response(text="Bot is running"))
+    runner = web.AppRunner(app)
+    await runner.setup()
+    site = web.TCPSite(runner, '0.0.0.0', 8080)
+    await site.start()
+
+async def run_all():
+    await asyncio.gather(main_(), web_server())
+
+if __name__ == "__main__":
+    asyncio.run(run_all())
