@@ -1,4 +1,4 @@
-import asyncio, logging, random, string
+import asyncio, logging, random, string, re
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -66,12 +66,13 @@ async def support_cancel(c: CallbackQuery, state: FSMContext):
 @r.message(S.support, F.text)
 async def support_send(m: Message, state: FSMContext):
     username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
-    # Убрал HTML-теги вокруг ID, чтобы он не терялся при ответе
+    
+    # Используем тег <blockquote> для визуального выделения и жесткую строку "ID: "
     admin_text = (
         f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
         f"👤 От: {m.from_user.full_name} ({username})\n"
         f"🆔 ID: {m.from_user.id}\n\n"
-        f"💬 Текст:\n{m.text}\n\n"
+        f"💬 Текст:\n<blockquote>{m.text}</blockquote>\n\n"
         f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
     )
     
@@ -89,30 +90,25 @@ async def support_send(m: Message, state: FSMContext):
 
 @r.message(F.from_user.id == ADMIN_ID, F.reply_to_message)
 async def admin_reply_handler(m: Message):
-    # Если ответ не текстовый — молчим
     if not m.text:
         return
 
-    reply_text = m.reply_to_message.text or ""
+    # Берем текст сообщения, на которое ответил админ
+    replied_msg = m.reply_to_message
+    # Пытаемся взять текст или HTML-текст, если разметка слетела
+    text_to_search = replied_msg.text or replied_msg.html_text or ""
     
-    # Ищем строку "ID: 12345678" в тексте сообщения
-    if "🆔 ID: " in reply_text:
+    # Ищем "ID: " и вытаскиваем все цифры, которые идут после него до переноса строки
+    match = re.search(r"ID:\s*(\d+)", text_to_search)
+    
+    if match:
         try:
-            # Вытаскиваем только цифры после "ID: "
-            start_idx = reply_text.find("🆔 ID: ") + len("🆔 ID: ")
-            end_idx = reply_text.find("\n", start_idx)
-            if end_idx == -1:
-                end_idx = len(reply_text)
+            user_id = int(match.group(1))
             
-            user_id_str = reply_text[start_idx:end_idx].strip()
-            user_id = int(user_id_str)
-            
-            # Пересылаем ответ пользователю
             await bot.send_message(
                 user_id, 
                 f"✉️ <b>Ответ от поддержки:</b>\n\n{m.text}"
             )
-            # Подтверждаем тебе
             await m.reply("✅ Ответ успешно отправлен пользователю!")
         except Exception as e:
             logging.error(f"Ошибка отправки ответа: {e}")
