@@ -26,7 +26,7 @@ class S(StatesGroup):
     promo_create_uses = State()
     support = State()
 
-# Память для связи сообщений: {ID_сообщения_у_тебя: ID_пользователя}
+# Память для связи: {ID_сообщения_у_тебя: ID_пользователя}
 support_messages = {}
 
 # --- МЕНЮ ---
@@ -48,7 +48,7 @@ async def how(c: CallbackQuery):
         "3. Кошелёк активирован", reply_markup=main(is_admin=is_adm))
     await c.answer()
 
-# --- ПОДДЕРЖКА (ЮЗЕР) ---
+# --- ПОДДЕРЖКА (ЮЗЕР ПИШЕТ ПЕРВЫМ) ---
 
 @r.callback_query(F.data == "support")
 async def support_start(c: CallbackQuery, state: FSMContext):
@@ -70,53 +70,76 @@ async def support_cancel(c: CallbackQuery, state: FSMContext):
 async def support_send(m: Message, state: FSMContext):
     username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
     
-    # Отправляем ОДНО сообщение с текстом. Больше никаких пересылок!
     admin_text = (
         f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
         f"👤 От: {m.from_user.full_name} ({username})\n"
         f"💬 Текст:\n<blockquote>{m.text}</blockquote>\n\n"
-        f"<i>↓ Чтобы ответить, нажми на ЭТО сообщение и выбери «Ответить» (Reply) ↓</i>"
+        f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
     )
     
     try:
         sent_msg = await bot.send_message(ADMIN_ID, admin_text)
-        
-        # Сохраняем ID этого сообщения и ID пользователя в память
         support_messages[sent_msg.message_id] = m.from_user.id
-        
         await m.answer("✅ Сообщение отправлено! Админ скоро ответит.", 
                        reply_markup=main(is_admin=(m.from_user.id == ADMIN_ID)))
     except Exception as e:
         logging.error(f"Ошибка отправки поддержки: {e}")
         await m.answer("⚠️ Не удалось отправить. Попробуй позже.")
-    
     await state.clear()
 
-# --- ПОДДЕРЖКА (ОТВЕТ АДМИНА) ---
+# --- ПОДДЕРЖКА (АДМИН ОТВЕЧАЕТ) ---
 
 @r.message(F.from_user.id == ADMIN_ID, F.reply_to_message)
 async def admin_reply_handler(m: Message):
-    if not m.text:
-        return
-
-    # Берем ID сообщения, на которое ответил админ (на тот самый блок с текстом)
+    if not m.text: return
     replied_msg_id = m.reply_to_message.message_id
     
-    # Ищем в памяти, какому пользователю принадлежит это сообщение
     if replied_msg_id in support_messages:
         user_id = support_messages[replied_msg_id]
         try:
+            # Отправляем ответ юзеру
             await bot.send_message(
                 user_id, 
-                f"✉️ <b>Ответ от поддержки:</b>\n\n{m.text}"
+                f"✉️ <b>Ответ от поддержки:</b>\n\n{m.text}\n\n"
+                f"<i>↓ Можешь ответить прямо на это сообщение ↓</i>"
             )
             await m.reply("✅ Ответ успешно отправлен пользователю!")
         except Exception as e:
-            logging.error(f"Ошибка отправки ответа: {e}")
             await m.reply(f"⚠️ Ошибка при отправке: {e}")
     else:
-        # Если админ ответил не на то сообщение
-        await m.reply("⚠️ Ответь именно на сообщение с текстом пользователя (на блок с цитатой), а не на другое.")
+        await m.reply("⚠️ Ответь именно на сообщение с текстом пользователя.")
+
+# --- ПОДДЕРЖКА (ЮЗЕР ОТВЕЧАЕТ АДМИНУ) ---
+
+@r.message(F.from_user.id != ADMIN_ID, F.reply_to_message)
+async def user_reply_to_admin(m: Message):
+    if not m.text: return
+    
+    # Проверяем, что юзер отвечает именно на сообщение бота
+    if m.reply_to_message.from_user.id == bot.id:
+        text_to_check = m.reply_to_message.text or m.reply_to_message.html_text or ""
+        
+        # Проверяем, что это ответ от поддержки
+        if "Ответ от поддержки" in text_to_check:
+            username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
+            
+            admin_text = (
+                f"🆘 <b>Ответ от пользователя!</b>\n\n"
+                f"👤 От: {m.from_user.full_name} ({username})\n"
+                f"🆔 ID: {m.from_user.id}\n\n"
+                f"💬 Текст:\n<blockquote>{m.text}</blockquote>\n\n"
+                f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
+            )
+            
+            try:
+                # Пересылаем админу
+                sent_msg = await bot.send_message(ADMIN_ID, admin_text)
+                # Сохраняем связь
+                support_messages[sent_msg.message_id] = m.from_user.id
+                # Подтверждаем юзеру
+                await m.reply("✅ Ответ отправлен администратору!")
+            except Exception as e:
+                logging.error(f"Ошибка отправки админу: {e}")
 
 # --- ПОКУПКА ---
 
@@ -139,11 +162,7 @@ async def paid(m: Message):
     
     if success:
         db.activate(m.from_user.id)
-        await m.answer(
-            "🚀 <b>0.1 GRAM успешно отправлено!</b>\n"
-            "Проверь @CryptoBot. Карточка активирована.\n\nОставь отзыв:",
-            reply_markup=stars()
-        )
+        await m.answer("🚀 <b>0.1 GRAM успешно отправлено!</b>\nПроверь @CryptoBot. Карточка активирована.\n\nОставь отзыв:", reply_markup=stars())
     else:
         await m.answer("⚠️ Ошибка при отправке.")
 
@@ -190,7 +209,6 @@ async def admin_promo_cb(c: CallbackQuery, state: FSMContext):
 @r.message(S.promo_create_amount, F.text)
 async def create_promo_amount(m: Message, state: FSMContext):
     if m.from_user.id != ADMIN_ID: return
-
     try:
         amount = float(m.text.replace(",", "."))
         await state.update_data(amount=amount)
@@ -202,7 +220,6 @@ async def create_promo_amount(m: Message, state: FSMContext):
 @r.message(S.promo_create_uses, F.text)
 async def create_promo_uses(m: Message, state: FSMContext):
     if m.from_user.id != ADMIN_ID: return
-
     try:
         uses = int(m.text)
         data = await state.get_data()
@@ -211,14 +228,7 @@ async def create_promo_uses(m: Message, state: FSMContext):
         code = ''.join(random.choices(string.ascii_uppercase + string.digits, k=8))
         
         if db.create_promo(code, amount, uses):
-            await m.answer(
-                f"✅ Промокод создан!\n\n"
-                f"Код: <code>{code}</code>\n"
-                f"Сумма: {amount} GRAM\n"
-                f"Активаций: {uses}\n\n"
-                f"Копируй и раздавай!",
-                reply_markup=main(is_admin=True)
-            )
+            await m.answer(f"✅ Промокод создан!\n\nКод: <code>{code}</code>\nСумма: {amount} GRAM\nАктиваций: {uses}\n\nКопируй и раздавай!", reply_markup=main(is_admin=True))
         else:
             await m.answer("⚠️ Не удалось создать (код уже существует).", reply_markup=main(is_admin=True))
         await state.clear()
@@ -239,8 +249,7 @@ async def rev_text(m: Message, state: FSMContext):
     un = f"@{m.from_user.username}" if m.from_user.username else "—"
     is_adm = (m.from_user.id == ADMIN_ID)
     try:
-        await bot.send_message(REVIEWS_CHANNEL_ID,
-            f"⭐ <b>{n}/5</b>\n<b>{m.from_user.full_name}</b> ({un})\n\n{m.text}")
+        await bot.send_message(REVIEWS_CHANNEL_ID, f"⭐ <b>{n}/5</b>\n<b>{m.from_user.full_name}</b> ({un})\n\n{m.text}")
         await m.answer("✅ Отзыв отправлен в канал. Спасибо!", reply_markup=main(is_adm))
     except Exception:
         await m.answer("⚠️ Не удалось отправить отзыв.", reply_markup=main(is_adm))
