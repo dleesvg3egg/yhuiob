@@ -1,4 +1,4 @@
-import asyncio, logging, random, string
+import asyncio, logging, random, string, re
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
 from aiogram.enums import ParseMode
@@ -25,9 +25,6 @@ class S(StatesGroup):
     promo_create_amount = State()
     promo_create_uses = State()
     support = State()
-
-# Память для связи: {ID_сообщения_у_тебя: ID_пользователя}
-support_messages = {}
 
 # --- МЕНЮ ---
 
@@ -70,33 +67,42 @@ async def support_cancel(c: CallbackQuery, state: FSMContext):
 async def support_send(m: Message, state: FSMContext):
     username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
     
+    # ВАЖНО: пишем ID прямым текстом!
     admin_text = (
         f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
         f"👤 От: {m.from_user.full_name} ({username})\n"
+        f"🆔 ID: {m.from_user.id}\n\n"
         f"💬 Текст:\n<blockquote>{m.text}</blockquote>\n\n"
-        f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
+        f"<i>↓ Чтобы ответить, нажми на ЭТО сообщение и выбери «Ответить» (Reply) ↓</i>"
     )
     
     try:
-        sent_msg = await bot.send_message(ADMIN_ID, admin_text)
-        support_messages[sent_msg.message_id] = m.from_user.id
+        await bot.send_message(ADMIN_ID, admin_text)
         await m.answer("✅ Сообщение отправлено! Админ скоро ответит.", 
                        reply_markup=main(is_admin=(m.from_user.id == ADMIN_ID)))
     except Exception as e:
         logging.error(f"Ошибка отправки поддержки: {e}")
         await m.answer("⚠️ Не удалось отправить. Попробуй позже.")
+    
     await state.clear()
 
 # --- ПОДДЕРЖКА (АДМИН ОТВЕЧАЕТ) ---
 
 @r.message(F.from_user.id == ADMIN_ID, F.reply_to_message)
 async def admin_reply_handler(m: Message):
-    if not m.text: return
-    replied_msg_id = m.reply_to_message.message_id
+    if not m.text:
+        return
+
+    replied_msg = m.reply_to_message
+    # Берем текст сообщения, на которое ответил админ
+    text_to_search = replied_msg.text or replied_msg.html_text or ""
     
-    if replied_msg_id in support_messages:
-        user_id = support_messages[replied_msg_id]
+    # Ищем "ID: " и вытаскиваем цифры
+    match = re.search(r"ID:\s*(\d+)", text_to_search)
+    
+    if match:
         try:
+            user_id = int(match.group(1))
             # Отправляем ответ юзеру
             await bot.send_message(
                 user_id, 
@@ -105,9 +111,10 @@ async def admin_reply_handler(m: Message):
             )
             await m.reply("✅ Ответ успешно отправлен пользователю!")
         except Exception as e:
+            logging.error(f"Ошибка отправки ответа: {e}")
             await m.reply(f"⚠️ Ошибка при отправке: {e}")
     else:
-        await m.reply("⚠️ Ответь именно на сообщение с текстом пользователя.")
+        await m.reply("⚠️ Это не сообщение от поддержки (ID не найден в тексте).")
 
 # --- ПОДДЕРЖКА (ЮЗЕР ОТВЕЧАЕТ АДМИНУ) ---
 
@@ -115,7 +122,7 @@ async def admin_reply_handler(m: Message):
 async def user_reply_to_admin(m: Message):
     if not m.text: return
     
-    # Проверяем, что юзер отвечает именно на сообщение бота
+    # Проверяем, что юзер отвечает на сообщение бота
     if m.reply_to_message.from_user.id == bot.id:
         text_to_check = m.reply_to_message.text or m.reply_to_message.html_text or ""
         
@@ -128,15 +135,11 @@ async def user_reply_to_admin(m: Message):
                 f"👤 От: {m.from_user.full_name} ({username})\n"
                 f"🆔 ID: {m.from_user.id}\n\n"
                 f"💬 Текст:\n<blockquote>{m.text}</blockquote>\n\n"
-                f"<i>↓ Чтобы ответить, нажми на это сообщение и выбери «Ответить» (Reply) ↓</i>"
+                f"<i>↓ Чтобы ответить, нажми на ЭТО сообщение и выбери «Ответить» (Reply) ↓</i>"
             )
             
             try:
-                # Пересылаем админу
-                sent_msg = await bot.send_message(ADMIN_ID, admin_text)
-                # Сохраняем связь
-                support_messages[sent_msg.message_id] = m.from_user.id
-                # Подтверждаем юзеру
+                await bot.send_message(ADMIN_ID, admin_text)
                 await m.reply("✅ Ответ отправлен администратору!")
             except Exception as e:
                 logging.error(f"Ошибка отправки админу: {e}")
