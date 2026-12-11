@@ -32,7 +32,7 @@ class S(StatesGroup):
 async def start(m: Message, state: FSMContext):
     await state.clear()
     is_adm = (m.from_user.id == ADMIN_ID)
-    await m.answer("<b>Привет!</b>\n50 ⭐ → 0.1 GRAM + активация карточки.\nИли активируй промокод!",
+    await m.answer("<b>Привет!</b>\n25 ⭐ → 0.1 GRAM + активация карточки.\nИли активируй промокод!",
                    reply_markup=main(is_admin=is_adm))
 
 @r.callback_query(F.data == "how")
@@ -40,7 +40,7 @@ async def how(c: CallbackQuery):
     is_adm = (c.from_user.id == ADMIN_ID)
     await c.message.edit_text(
         "<b>Как это работает</b>\n"
-        "1. Платишь 50 Stars или вводишь промокод\n"
+        "1. Платишь 25 Stars или вводишь промокод\n"
         "2. Бот моментально отправляет GRAM\n"
         "3. Кошелёк активирован", reply_markup=main(is_admin=is_adm))
     await c.answer()
