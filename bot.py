@@ -24,7 +24,7 @@ class S(StatesGroup):
     promo_input = State()
     promo_create_amount = State()
     promo_create_uses = State()
-    support = State() # <--- НОВЫЙ СТЕЙТ
+    support = State()
 
 # --- МЕНЮ ---
 
@@ -45,7 +45,7 @@ async def how(c: CallbackQuery):
         "3. Кошелёк активирован", reply_markup=main(is_admin=is_adm))
     await c.answer()
 
-# --- ПОДДЕРЖКА (НОВЫЙ БЛОК) ---
+# --- ПОДДЕРЖКА (ЮЗЕР) ---
 
 @r.callback_query(F.data == "support")
 async def support_start(c: CallbackQuery, state: FSMContext):
@@ -65,19 +65,18 @@ async def support_cancel(c: CallbackQuery, state: FSMContext):
 
 @r.message(S.support, F.text)
 async def support_send(m: Message, state: FSMContext):
-    # Формируем красивое сообщение для тебя
     username = f"@{m.from_user.username}" if m.from_user.username else "скрыт"
+    # Скрываемый HTML-тег с ID пользователя, чтобы бот мог потом его вытащить
     admin_text = (
         f"🆘 <b>Новое сообщение в поддержку!</b>\n\n"
         f"👤 От: {m.from_user.full_name} ({username})\n"
         f"🆔 ID: <code>{m.from_user.id}</code>\n\n"
-        f"💬 Текст:\n{m.text}"
+        f"💬 Текст:\n{m.text}\n\n"
+        f"<i>↓ Чтобы ответить, нажми на это сообщение правой кнопкой (или свайпом) и выбери «Ответить» (Reply) ↓</i>"
     )
     
     try:
-        # Отправляем тебе
         await bot.send_message(ADMIN_ID, admin_text)
-        # Отвечаем пользователю
         await m.answer("✅ Сообщение отправлено! Админ скоро ответит.", 
                        reply_markup=main(is_admin=(m.from_user.id == ADMIN_ID)))
     except Exception as e:
@@ -85,6 +84,36 @@ async def support_send(m: Message, state: FSMContext):
         await m.answer("⚠️ Не удалось отправить. Попробуй позже.")
     
     await state.clear()
+
+# --- ПОДДЕРЖКА (ОТВЕТ АДМИНА) ---
+
+@r.message(F.from_user.id == ADMIN_ID, F.reply_to_message)
+async def admin_reply_handler(m: Message):
+    # Проверяем, что это ответ на сообщение, которое прислал наш бот
+    if not m.reply_to_message or not m.reply_to_message.text:
+        return
+
+    reply_text = m.reply_to_message.text
+    
+    # Ищем строку с ID пользователя в тексте сообщения
+    if "🆔 ID: <code>" in reply_text:
+        try:
+            # Вытаскиваем ID из скрытого тега <code>
+            start_idx = reply_text.find("🆔 ID: <code>") + len("🆔 ID: <code>")
+            end_idx = reply_text.find("</code>", start_idx)
+            user_id = int(reply_text[start_idx:end_idx])
+            
+            # Пересылаем ответ пользователю
+            await bot.send_message(
+                user_id, 
+                f"✉️ <b>Ответ от поддержки:</b>\n\n{m.text}"
+            )
+            await m.answer("✅ Ответ успешно отправлен пользователю!")
+        except Exception as e:
+            logging.error(f"Ошибка отправки ответа: {e}")
+            await m.answer(f"⚠️ Ошибка: {e}")
+    else:
+        await m.answer("⚠️ Это не сообщение от поддержки или ID не найден.")
 
 # --- ПОКУПКА ---
 
